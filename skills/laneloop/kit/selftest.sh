@@ -31,6 +31,9 @@ cleanup() {
     tmux kill-session -t "=$TMUX_NAME" >/dev/null 2>&1
     [ -f "$T/ver/state/services.json" ] && (cd "$T/ver" && "$PY" services.py down --state state) >/dev/null 2>&1
     pkill -f "sleep 611" >/dev/null 2>&1   # the stand-in service that never answers
+    if [ -d "$T/cl-run" ]; then   # close_idle's test windows, if a check failed before it closed them
+        touch "$T/cl-stop"; sleep 2; bash "$T/fix/close_idle.sh" --apply --under "$T" >/dev/null 2>&1
+    fi
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -1369,8 +1372,11 @@ branch_wt r1 dirty && pr r1 dirty MERGED && echo scratch > "$R/r1-wt/dirty/notes
 branch_wt r1 ahead && pr r1 ahead MERGED && git -C "$R/r1-wt/ahead" commit -q --allow-empty -m "after the merge"
 git -C "$R/repo" worktree add -q --detach "$R/r1-wt/base" origin/develop 2>/dev/null
 branch_wt r2 late && pr r2 late MERGED
-retire() { PATH="$R/bin:$PATH" SELFTEST_PRS="$R/prs" bash "$R/r1/retire.sh" "$@" >> "$R/retire.out" 2>&1; }
+# NO_CLOSE_IDLE: retire --apply would otherwise close this machine's real idle loop windows (close_idle is tested below)
+retire() { PATH="$R/bin:$PATH" SELFTEST_PRS="$R/prs" NO_CLOSE_IDLE=1 bash "$R/r1/retire.sh" "$@" >> "$R/retire.out" 2>&1; }
 retire
+PATH="$R/bin:$PATH" SELFTEST_PRS="$R/prs" bash "$R/r1/retire.sh" > "$R/retire-list.out" 2>&1   # a listing closes nothing
+check "retire: ends by listing idle loop windows (close_idle.sh)" grep -q "== idle loop windows" "$R/retire-list.out"
 check "retire: listing alone removes nothing" test -d "$R/r1-wt/merged"
 retire --apply
 check "retire: a merged PR's worktree is removed" test ! -e "$R/r1-wt/merged"
@@ -1388,6 +1394,25 @@ retire --apply --all-runs   # flags in either order
 check "retire --all-runs: retires the late merge of the run beside it" test ! -e "$R/r2-wt/late"
 check "retire --all-runs: ... keeping its state in that run's retired/" test -f "$R/r2/retired/late/status.json"
 check "retire --all-runs: ... and still keeps this run's open PR" test -d "$R/r1-wt/open"
+
+echo "== close_idle: closes an ended loop's window, never a running one"
+if [ "$WIN" = 1 ] || command -v tmux >/dev/null; then
+    for k in done run; do
+        mkdir -p "$T/cl-$k"
+        # done: its runner has exited, so it waits at the prompt; run: its runner waits for cl-stop (or $T to go)
+        runner='true'; [ "$k" = run ] && runner="while [ -d '$T' ] && [ ! -f '$T/cl-stop' ]; do sleep 1; done"
+        printf '#!/usr/bin/env bash\n%s\necho; read -r -p "Runner ended. Press Enter to close this window."\n' "$runner" > "$T/cl-$k/start.sh"
+        bash "$T/fix/launch.sh" "laneloop-selftest-cl$k-$$" "$T/cl-$k/start.sh" >/dev/null 2>&1
+    done
+    check "close_idle lists the ended loop" wait_for 20 sh -c "bash '$T/fix/close_idle.sh' --under '$T' | grep -q 'idle    laneloop-selftest-cldone-$$'"
+    check "close_idle: ... and not the running one" sh -c "! bash '$T/fix/close_idle.sh' --under '$T' | grep -q clrun"
+    bash "$T/fix/close_idle.sh" --apply --under "$T" > "$T/ci.out" 2>&1
+    check "close_idle --apply closes the ended loop's window" wait_for 10 sh -c "bash '$T/fix/close_idle.sh' --under '$T' | grep -q 'no idle loop windows'"
+    touch "$T/cl-stop"   # the running one ends now: it turns idle, and close_idle closes it too
+    check "close_idle: a loop that ends later is closed on the next pass" wait_for 20 sh -c "bash '$T/fix/close_idle.sh' --apply --under '$T' | grep -q 'closed  laneloop-selftest-clrun-$$'"
+else
+    skip "close_idle: no tmux (macOS / Linux)"
+fi
 
 echo "== merge_base: a stacked branch merges the branch below it, and moves down once that one merges"
 mkdir -p "$R/mbbin" "$R/mb"
