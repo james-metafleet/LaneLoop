@@ -10,7 +10,15 @@
 #   retire.sh --apply                remove merged/closed ones
 #   retire.sh --all-runs [--apply]   the same for every fix run beside this one, so a later run retires an earlier run's
 #                                    late merges (each keeps its own loop.conf and retired/)
+# Either way it ends with close_idle.sh (the same --apply): the windows of loops that have ended, machine-wide.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+close_idle() {   # beside it in a run folder; in ../common only in the kit itself. A run made before it has neither.
+    [ -z "${NO_CLOSE_IDLE:-}" ] || return 0   # set by --all-runs for each run (it closes once, at the end) and the selftest
+    local ci="$HERE/close_idle.sh"
+    [ -f "$ci" ] || { [ -f "$HERE/../init_run.py" ] && ci="$HERE/../common/close_idle.sh"; }
+    [ -f "$ci" ] && { echo "== idle loop windows"; bash "$ci" $APPLY; }
+    return 0
+}
 APPLY=; ALL=
 for a in "$@"; do
     case "$a" in --apply) APPLY=--apply ;; --all-runs) ALL=1 ;; *) echo "usage: retire.sh [--all-runs] [--apply]" >&2; exit 2 ;; esac
@@ -24,8 +32,9 @@ if [ -n "$ALL" ]; then
             git -C "$repo" fetch -q origin 2>/dev/null; fetched+="|$repo|"
         fi
         echo "== $(basename "$run")"
-        RUN_DIR="${run%/}" FETCHED=1 bash "${BASH_SOURCE[0]}" $APPLY
+        RUN_DIR="${run%/}" FETCHED=1 NO_CLOSE_IDLE=1 bash "${BASH_SOURCE[0]}" $APPLY
     done
+    close_idle
     exit 0
 fi
 RUN_DIR="${RUN_DIR:-$HERE}"
@@ -54,3 +63,4 @@ for wt in "$WT_ROOT"/*/; do
         fi ;;
     esac
 done
+close_idle
