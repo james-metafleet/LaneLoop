@@ -106,6 +106,7 @@ Machine fallbacks (doctor.py says when each applies):
 | `consult.py <role> <name> "<question>"` | A read-only question to a role's pin (research, or plan for reviews), answered in `consults/<name>.md`; `--batch` runs many at once. |
 | `agents.json` | The agents the kit drives and the models it knows: windows, efforts, prices, dated benchmark notes. |
 | `launch.sh <name> <start.sh> [args]` | Starts a loop without taking focus and keeps the computer awake under it: minimised mintty (Windows), detached tmux or screen (macOS under caffeinate, Linux under systemd-inhibit). |
+| `close_idle.sh [--apply]` | Lists (closes) the windows of loops that have ended and sit at "Press Enter to close this window", machine-wide: mintty windows and their orphaned shells (Windows), tmux sessions (macOS / Linux). A running loop is never touched. `retire.sh` runs it. |
 | `platform.sh` | Sourced by every shell script: the Windows calls (cygpath, toasts, netstat, taskkill, PowerShell) and their macOS / Linux equivalents, and `keep_awake`, `nap` and `slept_since`, which keep the computer awake and notice when it slept (on Windows, with no readable Windows pid for the process, `keep_awake` holds nothing and says so on stderr and in a toast). |
 | `ctx_guard.py`, `session_result.py`, `notify.ps1`, `keep_awake.ps1` | Claude Code's context and model guard (a hook); a Claude Code session log's result line; the Windows toast; the Windows keep-awake hold. |
 | `live_page.py`, `live_page.html` | The orchestrator session's one live page: a dashboard (the run's PR label linked to its pull requests, what is running, what needs the owner, PRs open and merged, cost) over a tab per task. `live_page.py <tab>...` adds this run's tabs (chain slugs, or `verify`) and writes `live/session.live.html` in the run folder, never committed (the repo ignores `*.live.html`); `--url` records where the session's page is published (a later run of the same session records the same url, and never publishes its own); `--plan-url` links the plan page. It draws itself from its own database. |
@@ -150,7 +151,7 @@ Machine fallbacks (doctor.py says when each applies):
 | `approve.py` | Record the owner's review-item approvals (from each chain's tab) and queue the chains that apply them. |
 | `threads.py`, `answer.py` | List, reply to and resolve PR threads; answer summaries (the signature line added). |
 | `merge_base.sh <slug>` | Bring a branch up to date with its own base (the branch below it in its stack, or the base) after merges, moving it down and retargeting its PR once the branch below merges (a retarget that fails changes nothing: INCOMPLETE, exit 4). In a GitHub stack, GitHub has moved and rebased it already: the local branch takes `origin/<branch>` (unpushed local commits: INCOMPLETE). `--commit` after resolving starts the gate. |
-| `retire.sh [--all-runs] [--apply]` | Remove worktrees and branches of merged PRs, keeping their state. After every merge batch; `--all-runs` covers earlier runs' late merges. |
+| `retire.sh [--all-runs] [--apply]` | Remove worktrees and branches of merged PRs, keeping their state, then close the idle loop windows (`close_idle.sh`). After every merge batch; `--all-runs` covers earlier runs' late merges. |
 
 ## Changing the kit
 

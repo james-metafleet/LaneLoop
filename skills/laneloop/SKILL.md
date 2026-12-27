@@ -242,7 +242,8 @@ into it: a run keeps the copy it was made with, and picks up a newer kit only wh
 
 ### 6. Merge and integrate
 - The owner merges (a GitHub stack from its PR page, never `gh pr merge`). After every merge batch: `retire.sh --apply`
-  (each merged worktree goes as it merges); check each open PR's mergeability; `merge_base.sh <slug>` for each stack
+  (each merged worktree goes as it merges, then every ended loop's window closes: `close_idle.sh`); check each open
+  PR's mergeability; `merge_base.sh <slug>` for each stack
   bottom-up, pushing each branch before the one above it; resolve conflicts (both sides' additions usually stay; reconcile code
   that both PRs moved, and check auto-merged code still compiles); run the area's tests, then the gate; push;
   `wait_ci.sh`; report. A clean re-merge after a dependency merged still needs a build.
