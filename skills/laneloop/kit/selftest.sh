@@ -381,6 +381,28 @@ plan_edit() { "$PY" -c "import json,sys; p=json.load(open(sys.argv[1], encoding=
 plan_edit "[d.update(decided=d['recommend']) for d in p['decisions']]; p['branches'][1]['tasks'] = []"
 check "sign_plan refuses a branch with no tasks" sh -c "! (cd '$T/fix' && '$PY' sign_plan.py plan-t.json 2026-11-07 Selftest) >/dev/null 2>&1"
 plan_edit "p['branches'][1]['tasks'] = [{'id': 'T1', 'text': 'The panel says Not syncing', 'test': 'order panel: says Not syncing'}]"
+# A decision may name its branch: it is grilled on that chain's tab and signed off with it (sign_plan.py <slug>)
+cp "$T/fix/plan-t.json" "$T/fix/plan-b.json"
+plan_b() { "$PY" -c "import json,sys; p=json.load(open(sys.argv[1], encoding='utf8')); exec(sys.argv[2]); json.dump(p, open(sys.argv[1], 'w', encoding='utf8'))" "$T/fix/plan-b.json" "$1"; }
+plan_b "p['decisions'].append({'n': 9, 'round': 1, 'branch': 'retry-current-customer', 'title': 'Which Customer A Retry Bills', 'context': 'c', 'options': [{'key': 'a', 'text': 'The one the order has now'}, {'key': 'b', 'text': 'The one it was queued for'}], 'recommend': 'a', 'decided': None})"
+rm -f "$T/fix/briefs/retry-current-customer.md"
+check "a branch's own open decision doesn't hold the session's sign-off" sh -c "cd '$T/fix' && '$PY' sign_plan.py plan-b.json 2026-11-08 Selftest"
+check "... which covers the cross-cutting decisions and the split" "$PY" -c "import json,sys; p=json.load(open(sys.argv[1])); s=p['signed_off']; assert 'd9' not in s['decisions'] and s['decisions'] and s['branches']==[b['slug'] for b in p['branches']], s" "$T/fix/plan-b.json"
+check "sign_plan <slug> refuses while that branch's decisions are open" \
+    sh -c "! (cd '$T/fix' && '$PY' sign_plan.py plan-b.json 2026-11-08 Selftest retry-current-customer) >/dev/null 2>&1"
+check "make_briefs holds a branch whose own sign-off is missing, and says how to give it" \
+    sh -c "out=\$(cd '$T/fix' && '$PY' make_briefs.py plan-b.json --slugs retry-current-customer --queue q-b.txt 2>&1); [ \$? -ne 0 ] && [ ! -f '$T/fix/briefs/retry-current-customer.md' ] && echo \"\$out\" | grep -q 'sign_plan.py plan-b.json .* retry-current-customer'"
+check "... while the other branches of the wave go ahead" \
+    sh -c "cd '$T/fix' && '$PY' make_briefs.py plan-b.json --slugs retry-current-customer,order-panel-not-syncing --queue q-b2.txt >/dev/null 2>&1 && [ \"\$(cat q-b2.txt)\" = order-panel-not-syncing ]"
+plan_b "[d.update(decided='a (Selftest, on the page)') for d in p['decisions'] if d['n'] == 9]"
+(cd "$T/fix" && "$PY" sign_plan.py plan-b.json "2026-11-08 10:00" Selftest retry-current-customer >/dev/null \
+    && "$PY" make_briefs.py plan-b.json --slugs retry-current-customer --queue q-b.txt >/dev/null 2>&1)
+check "... and writes it once that sign-off is recorded" grep -q "^Plan signed off: 2026-11-08 by Selftest" "$T/fix/briefs/retry-current-customer.md"
+check "... saying its own plan was signed off too" grep -q "^Its own plan signed off: 2026-11-08 10:00 by Selftest" "$T/fix/briefs/retry-current-customer.md"
+plan_b "p['branches'].append(dict(p['branches'][0], slug='later-branch', wave=3))"
+check "a branch added after the session's sign-off waits for its own, even with no questions of its own" \
+    sh -c "! (cd '$T/fix' && '$PY' make_briefs.py plan-b.json --slugs later-branch --queue q-b3.txt) >/dev/null 2>&1"
+rm -f "$T/fix/briefs/later-branch.md" "$T/fix/q-b"*.txt
 (cd "$T/fix" && "$PY" sign_plan.py plan-t.json 2026-11-07 Selftest >/dev/null && "$PY" make_briefs.py plan-t.json --wave 1 >/dev/null)
 check "a signed-off plan's briefs say so" grep -q "^Plan signed off: 2026-11-07 by Selftest" "$T/fix/briefs/retry-current-customer.md"
 check "... and list the branch's tasks with the test that proves each" grep -q "^- T1 · .* · proved by: " "$T/fix/briefs/retry-current-customer.md"
@@ -841,7 +863,7 @@ check "... where only the owner writes, on every collection the page has" "$PY" 
 import json, sys
 caps = json.loads([l for l in open(sys.argv[1]) if l.startswith("{")][-1])
 rules = {r["path"]: (r["read"], r["write"]) for r in caps["db"]["rules"]}
-want = {"state", "session", "events", "asks", "reviews", "replies", "answers", "approvals"}
+want = {"state", "session", "plan", "events", "asks", "reviews", "replies", "answers", "approvals", "decisions", "signoff"}
 assert set(rules) == want and set(rules.values()) == {("view", "owner")}, rules
 EOF
 check "a chain can't take the verify loop's tab id" sh -c "! (cd '$T/fix' && '$PY' live_page.py verify) >/dev/null 2>&1"
@@ -922,6 +944,114 @@ assert "--label" not in open(sys.argv[2]).read()
 EOF
 (cd "$T/fix" && "$PY" live_sync.py --all --done >/dev/null)
 init fix "$T/fix" PR_LABEL=laneloop:fix
+
+echo "== the session page: the plan's rounds and sign-offs, the session's pull requests, the page's answers relayed"
+"$PY" - "$T/fix/plan.json" <<'EOF'
+import json, sys
+opt = [{"key": "a", "text": "The one it has now"}, {"key": "b", "text": "The one it was queued for"}]
+json.dump({"title": "Billing Fixes", "owner": "Selftest", "branches": [
+    {"slug": "lp", "title": "Retry Bills The Right Customer", "wave": 1, "scope": "Only the retry", "tasks": [{"id": "T1", "text": "t", "test": "x"}]},
+    {"slug": "lpl", "title": "Sync Status Panel", "wave": 1, "scope": "Only the panel", "opened": "2026-11-07T15:00:00",
+     "tasks": [{"id": "T1", "text": "The panel says Not syncing", "test": "PanelSaysNotSyncing"}]}],
+  "decisions": [{"n": 4, "round": 1, "title": "Resend After Confirm", "context": "c", "options": opt, "recommend": "a", "decided": None},
+                {"n": 9, "round": 1, "branch": "lpl", "title": "Which Status Shows", "context": "c", "options": opt, "recommend": "a", "decided": None}]},
+  open(sys.argv[1], "w"))
+EOF
+mkdir -p "$T/prgh"; cat > "$T/prgh/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh $*" >> "$SELFTEST_PRGH_LOG"
+[ "$1 $2" = "pr list" ] && printf '[{"number": 11, "title": "Retry bills", "url": "https://github.com/o/r/pull/11", "headRefName": "%slp", "state": "OPEN", "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}, {"number": 12, "title": "Elsewhere", "url": "https://github.com/o/r/pull/12", "headRefName": "someone/else", "state": "MERGED", "statusCheckRollup": []}]\n' "$SELFTEST_PRGH_PRE"
+exit 0
+EOF
+chmod +x "$T/prgh/gh"; : > "$T/prgh.log"
+pre=$("$PY" -c "import json,sys; c=json.load(open(sys.argv[1])); print(c.get('BRANCH_PREFIX','') + c.get('SLUG_PREFIX',''))" "$T/fix/loop.json")
+psync() { (cd "$T/fix" && PATH="$T/prgh:$PATH" SELFTEST_PRGH_LOG="$T/prgh.log" SELFTEST_PRGH_PRE="$pre" "$PY" live_sync.py "$@"); }
+psync --all > "$T/syncp.json" 2>&1
+check "a fix run's plan goes up as plan/<run>, with its decisions and branches" "$PY" - "$T/syncp.json" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["writes"]
+p = [x for x in w if x["collection"] == "plan"]
+assert len(p) == 1 and p[0]["doc_id"] == "fix" and p[0]["data"]["run"] == "fix", p
+assert [d["n"] for d in p[0]["data"]["decisions"]] == [4, 9] and [b["slug"] for b in p[0]["data"]["branches"]] == ["lp", "lpl"], p
+EOF
+check "a branch with questions of its own gets its tab with its first round: Needs you, its Plan step now, its draft tasks" "$PY" - "$T/syncp.json" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["writes"]
+st = {x["doc_id"]: x["data"] for x in w if x["collection"] == "state"}
+s = st["lpl"]
+assert s["status"] == "planning" and s["badge"] == {"tone": "warn", "text": "Needs you · round 1"}, s
+assert s["steps"][0] == {"name": "Plan", "t": "", "state": "now"} and s["tasks"][0]["test"] == "PanelSaysNotSyncing", s
+assert s["title"] == "Sync Status Panel" and s["scope"] == "Only the panel" and s["started"] == "2026-11-07T15:00:00", s
+assert st["lp"]["steps"][0]["name"] == "Plan" and st["lp"]["status"] != "planning", st["lp"]   # already started: not grilled
+EOF
+check "the session's pull requests by its label, with CI; a row names its tab only for a chain of this run" "$PY" - "$T/syncp.json" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["writes"]
+s = [x["data"] for x in w if x["collection"] == "session"][0]
+assert [(p["number"], p["ci"], p["tab"]) for p in s["prs"]] == [(11, "green", "lp"), (12, "merged", "")], s["prs"]
+assert s["prCounts"] == {"open": 1, "green": 1, "failing": 0, "merged": 1}, s["prCounts"]
+EOF
+check "... and the attention lines link the round's tab and the session's questions" "$PY" - "$T/syncp.json" <<'EOF'
+import json, sys
+a = json.load(open(sys.argv[1]))["attention"]
+assert "Needs you · lpl: Round 1 is ready, 1 question → https://claude.ai/artifact/S1#lpl" in a, a
+assert "Needs you · fix: Round 1 is ready, 1 question → https://claude.ai/artifact/S1#plan" in a, a
+EOF
+: > "$T/prgh.log"
+att=$(psync --attention 2>&1)
+check "--attention gives the plan's lines too, and reads no pull requests" \
+    sh -c "echo \"\$1\" | grep -q 'Needs you · fix: Round 1 is ready, 1 question → https://claude.ai/artifact/S1#plan' && [ ! -s '$T/prgh.log' ]" _ "$att"
+cat > "$T/answers.json" <<'EOF'
+{"lp~Q1": {"tab": "lp", "id": "Q1", "choice": "a", "note": ""},
+ "nosuch~Q1": {"tab": "nosuch", "choice": "a"},
+ "lp~Q2": {"tab": "lq", "choice": "b"},
+ "fix~d4": {"run": "fix", "decision": "d4", "choice": "b", "note": "only on Mondays"},
+ "other~d4": {"run": "other", "decision": "d4", "choice": "a"},
+ "fix~lpl": {"run": "fix", "scope": "lpl", "at": "2026-11-08T10:00:00", "by": "Selftest", "decisions": ["d9"]},
+ "fix~plan": {"run": "fix", "scope": "", "at": "2026-11-08T10:01:00", "by": "Selftest", "decisions": []}}
+EOF
+psync --relay "$T/answers.json" > "$T/relay.json" 2>&1
+check "--relay sorts the page's answers: a chain's to it alone, a decision's and a sign-off to the plan, the rest ignored" "$PY" - "$T/relay.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["chains"] == {"lp": [{"id": "Q1", "answer": "A. The customer the order has now"}]}, r["chains"]
+assert r["decisions"] == {"d4": "B. The one it was queued for. Note: only on Mondays"}, r["decisions"]
+assert r["signoffs"]["lpl"]["covers_all"] is True and r["signoffs"]["session"]["covers_all"] is False, r["signoffs"]
+assert sorted(r["ignored"]) == ["lp~Q2", "nosuch~Q1", "other~d4"], r["ignored"]
+EOF
+psync --all --done >/dev/null
+"$PY" - "$T/fix/plan.json" <<'EOF'
+import json, sys
+p = json.load(open(sys.argv[1]))
+for d in p["decisions"]:
+    d["decided"] = "a"
+p["signed_off"] = {"at": "2026-11-08T10:01:00", "by": "Selftest", "decisions": ["d4"], "branches": ["lp", "lpl"]}
+p["signoffs"] = {"lpl": {"at": "2026-11-08T10:00:00", "by": "Selftest", "decisions": ["d9"]}}
+json.dump(p, open(sys.argv[1], "w"))
+EOF
+psync --all > "$T/syncp2.json" 2>&1
+check "once both sign-offs are in, the chain is Queued with its Plan step done, and nothing about the plan needs the owner" "$PY" - "$T/syncp2.json" <<'EOF'
+import json, sys
+o = json.load(open(sys.argv[1]))
+s = [x["data"] for x in o["writes"] if x["collection"] == "state" and x["doc_id"] == "lpl"][0]
+assert s["status"] == "todo" and s["badge"]["text"] == "Queued", s
+assert s["steps"][0]["state"] == "done" and s["steps"][0]["t"] == "2026-11-08T10:00:00" and s["steps"][1]["state"] == "todo", s["steps"]
+assert not [a for a in o["attention"] if "Round" in a or "sign off" in a], o["attention"]
+EOF
+rm -f "$T/fix/plan.json"; psync --all >/dev/null 2>&1; psync --all --done >/dev/null
+
+echo "== the session page in a browser's place (node, a stub DOM)"
+if command -v node >/dev/null 2>&1; then
+    for c in "race:picking an option, then typing a note before its save returns, keeps both" \
+             "signoff-session:a session with no questions across it can still be signed off from the page" \
+             "signoff-chain:a chain with no questions, added after the session's sign-off, gets its own sign-off bar" \
+             "chain-round:a chain's own question is grilled on its tab, not across the session" \
+             "pr-link:a PR row opens a chain's tab only when that chain is in the session"; do
+        check "page: ${c#*:}" node "$KIT/page_selftest.js" "$KIT/common/live_page.html" "${c%%:*}"
+    done
+else
+    skip "the session page checks need node"
+fi
 
 echo "== wait_chain: wakes for a question as well as a chain end, and for progress to sync"
 n0=$(wc -l < "$T/fix/logs/runner.log")
