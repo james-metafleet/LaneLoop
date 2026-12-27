@@ -1,5 +1,7 @@
-"""The orchestrator session's ONE live page: a tab per running task (each chain of a fix run, and the verify loop), under
-a dashboard of the whole session (its PR label, what is running, what needs the owner, PRs, cost). It is written into
+"""The orchestrator session's ONE live page: a tab per task (each chain of a fix run, and the verify loop), under a
+dashboard of the whole session (its PR label, what is running, what needs the owner, its pull requests with their CI,
+cost) and the plan's questions that cut across the session. A chain with questions of its own is grilled and signed off
+on its tab. It is written into
 <run>/live/session.live.html, outside the repo, and never committed (the repo ignores *.live.html). It draws itself from
 its own database, which live_sync.py fills, so it is published once per session and stays current without a republish.
 
@@ -22,11 +24,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CONF = json.load(open(os.path.join(HERE, "loop.json"), encoding="utf8"))
 LIVE = os.path.join(HERE, "live")
 PAGE = "session.live.html"
-# Owner-only writes: the tabs' state, lines, questions, review items and Claude's answers come from the owner's session
-# (ArtifactData), and the answers and approvals are the owner's decisions, relayed to the chains as such. Anyone the page
+# Owner-only writes: the tabs' state, lines, questions, review items, the plan and Claude's answers come from the owner's
+# session (ArtifactData), and the answers, approvals, decisions and sign-offs are the owner's, relayed as such. Anyone the page
 # is shared with can read it and Ask Claude. Every collection is flat, with a `tab` field on each document: one page
 # holds every task of the session, and a view may hold at most 64 subscriptions.
-PATHS = ("state", "session", "events", "asks", "reviews", "replies", "answers", "approvals")
+PATHS = ("state", "session", "plan", "events", "asks", "reviews", "replies", "answers", "approvals", "decisions", "signoff")
 CAPS = {"db": {"rules": [{"path": p, "read": "view", "write": "owner"} for p in PATHS]}, "comments": {}, "user": {}}
 TAB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")   # a db path segment, with `~` kept for the id separator
 

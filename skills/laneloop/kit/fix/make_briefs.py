@@ -6,7 +6,8 @@
 A brief is the chain's whole task: binding scope, the defects with their why and fix, its tasks (each with the test that
 proves it), the investigation notes, the tests that re-verify it, and what "done" means for its mode (build or design).
 Refuses a plan the owner hasn't signed off (sign_plan.py); every brief carries a "Plan signed off:" line, and the runner
-starts no branch without one. Each brief also carries the branch's "Size cap:" (PR_MAX_LINES, or the branch's own
+starts no branch without one. A branch with decisions of its own also waits for its own sign-off (sign_plan.py <slug>):
+it gets no brief until then, and the others in the wave go ahead. Each brief also carries the branch's "Size cap:" (PR_MAX_LINES, or the branch's own
 max_lines) with the plan's estimate: task.py refuses to open or hand over a pull request over it (pr_size.py). Never
 overwrites a brief a chain already copied: a running branch reads .fixloop/brief.md, so change scope through a task.py
 note instead.
@@ -19,7 +20,7 @@ beside any stack. Every brief says "Stacked on: <slug>" (or "-" for the base).
 A plan imported from an EGM design (egm_plan.py import) adds to each brief: the design as the spec (path and hash), the
 files the branch may create or change (its boundary), the journeys it delivers, and the design's verification steps.
 """
-import argparse, fnmatch, json, os
+import argparse, fnmatch, json, os, sys
 
 import pr_size
 
@@ -30,6 +31,20 @@ DONE = {
     "design": "The page(s) committed and pushed on this branch, the README row added, and `task.py ready` naming the paths, "
               "the numbered choices with recommendations, and any open questions.",
 }
+
+
+def own_signoff_missing(plan, slug):
+    """Why a branch can't be briefed yet, or "": decisions of its own (or a branch the session's sign-off doesn't cover,
+    one a later grill added) need its own sign-off (sign_plan.py <slug>), covering each of its decisions."""
+    mine = [f"d{d['n']}" for d in plan.get("decisions", []) if d.get("branch") == slug]
+    covered = (plan.get("signed_off") or {}).get("branches")
+    if not mine and (covered is None or slug in covered):
+        return ""
+    own = (plan.get("signoffs") or {}).get(slug) or {}
+    if not own.get("at"):
+        return "its own plan isn't signed off"
+    left = [d for d in mine if d not in own.get("decisions", [])]
+    return f"its sign-off doesn't cover {', '.join(left)}: sign it off again" if left else ""
 
 
 def design_section(plan, b, design):
@@ -96,8 +111,9 @@ def main():
     plan = json.load(open(a.plan, encoding="utf8"))
     signed = plan.get("signed_off") or {}
     if not (signed.get("at") and signed.get("by")):
-        raise SystemExit(f"{a.plan} is not signed off: grill it onto the plan page (plan_page.py), and once "
-                         f"{plan.get('owner', 'the owner')} signs the page off, record it with sign_plan.py")
+        raise SystemExit(f"{a.plan} is not signed off: grill it on the session page (live_sync.py), and once "
+                         f"{plan.get('owner', 'the owner')} signs it off there, record it with sign_plan.py (a run that "
+                         "grills on the plan page, plan_page.py, signs off there)")
     defects = {d["id"]: d for d in plan.get("defects", [])}
     design = plan.get("design")
     parents = stack_parents(plan)
@@ -105,6 +121,12 @@ def main():
     picked = [b for b in plan["branches"] if (want is None or b["slug"] in want) and (a.wave is None or b.get("wave") == a.wave)]
     if not picked:
         raise SystemExit("no branches matched")
+    held = {b["slug"]: why for b in picked for why in [own_signoff_missing(plan, b["slug"])] if why}
+    for slug, why in held.items():
+        print(f"not briefed: {slug}: {why} (sign_plan.py {a.plan} \"<when>\" \"<who>\" {slug})", file=sys.stderr)
+    picked = [b for b in picked if b["slug"] not in held]
+    if not picked:
+        raise SystemExit("no brief written: every branch picked waits for its own sign-off")
     os.makedirs(os.path.join(HERE, "briefs"), exist_ok=True)
     for b in picked:
         mode = b.get("mode", "build")
@@ -114,8 +136,11 @@ def main():
                        "sign-off (see the runbook's design-only section). No code.")
         if b.get("title"):
             out.append(f"Title: {b['title']}")
-        out += [f"Plan signed off: {signed['at']} by {signed['by']}", f"Stacked on: {parents[b['slug']] or '-'}",
-                f"Defects: {', '.join(b.get('defects', [])) or 'none'} · tests to re-verify after merge: {', '.join(b.get('tests', [])) or 'none named'}",
+        out += [f"Plan signed off: {signed['at']} by {signed['by']}", f"Stacked on: {parents[b['slug']] or '-'}"]
+        own = (plan.get("signoffs") or {}).get(b["slug"])
+        if own:
+            out.append(f"Its own plan signed off: {own['at']} by {own['by']}")
+        out += [f"Defects: {', '.join(b.get('defects', [])) or 'none'} · tests to re-verify after merge: {', '.join(b.get('tests', [])) or 'none named'}",
                 f"Plan: {plan.get('plan_url', '-')} · results: {plan.get('results_url', '-')}"]
         if design:
             out.append(f"Design: `{design['path']}` (EGM, {design.get('status', 'Approved')}, sha256 {design['sha256'][:12]}), "

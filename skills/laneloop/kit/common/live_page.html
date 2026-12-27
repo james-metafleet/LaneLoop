@@ -4,8 +4,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* The laneloop session page: one per orchestrator session, a dashboard of the session over a tab per task (each chain,
-   the verify loop), drawn from its own database (live_sync.py writes it). Rendered by live_page.py into the run folder;
+/* The laneloop session page: one per orchestrator session, a dashboard of the session (its pull requests with their CI,
+   and the plan's questions that cut across it) over a tab per task (each chain, with its own rounds and sign-off when it
+   has questions of its own, and the verify loop), drawn from its own database (live_sync.py writes it). Rendered by live_page.py into the run folder;
    never committed. Soft theme: indigo primary, semantic trios. */
 :root{
   --bg:#fafbfc; --card:#ffffff; --panel:#f5f6f8; --ink:#0f1729; --ink-2:#475467; --muted:#667085; --soft:#98a2b3;
@@ -148,6 +149,27 @@ a.labelchip:hover{border-color:var(--primary)}
 .live{border-top-left-radius:0}
 .ttl{font-size:17px; font-weight:700}
 .empty{padding:28px 20px; color:var(--ink-2); font-size:13.5px}
+/* the session's pull requests, under the dashboard's numbers */
+.prs{list-style:none; margin:0; padding:0; display:grid}
+.prs li{display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; padding-block:7px; border-top:1px solid var(--divider); font-size:13.5px; min-width:0}
+.prs li:first-child{border-top:0}
+.prs .num{font-family:var(--mono); font-size:12.5px; font-weight:500}
+.prs .pt{flex:1 1 220px; min-width:0; overflow-wrap:anywhere; color:var(--ink); font-weight:500}
+/* the plan's rounds and sign-offs: the session's under the dashboard, a chain's in its tab */
+.round{display:grid; gap:10px}
+.dec{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:grid; gap:10px; min-width:0}
+.dec.answered{border-color:var(--ok-bd)}
+.dh{display:flex; flex-wrap:wrap; gap:8px; align-items:baseline}
+.dh .id{font-family:var(--mono); font-size:12.5px; color:var(--muted)}
+.dec .q{color:var(--ink); font-weight:500; white-space:pre-wrap}
+.saved{font-size:12px; color:var(--muted)}
+.signoff{border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:12px 14px; display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center}
+.signoff p{font-size:13px; color:var(--ink-2); flex:1 1 280px}
+details.fold{border:1px solid var(--line); border-radius:10px; background:var(--card); padding:8px 12px}
+details.fold summary{cursor:pointer; font-size:13.5px; font-weight:600; color:var(--ink)}
+details.fold summary .muted{font-weight:400}
+details.fold ol{margin:8px 0 2px; padding-left:20px; display:grid; gap:4px; font-size:13px; color:var(--ink-2)}
+.scope{font-size:13.5px; color:var(--ink-2)}
 </style>
 
 <div class="wrap">
@@ -159,8 +181,11 @@ a.labelchip:hover{border-color:var(--primary)}
     <div class="labels" id="labels"></div>
     <div class="stats" id="stats"></div>
     <div class="links" id="links"></div>
+    <ul class="prs" id="prs" aria-label="Pull requests" hidden></ul>
     <p class="hint" id="status" role="status">Loading the session&hellip;</p>
   </header>
+
+  <section class="dash" id="plan" aria-label="Across the session" hidden></section>
 
   <div class="tabs" role="tablist" aria-label="Tasks" id="tabs"></div>
 
@@ -171,7 +196,9 @@ a.labelchip:hover{border-color:var(--primary)}
       <div class="meta" id="meta"></div>
     </header>
     <section class="sec" id="attn" aria-live="polite"></section>
+    <section class="sec" id="rounds" aria-label="Its plan, round by round" hidden></section>
     <section class="sec" id="progress" aria-label="Progress">
+      <p class="scope" id="scope" hidden></p>
       <ol class="steps" id="steps"></ol>
       <div class="counts" id="counts"></div>
       <ul class="tasks" id="tasks"></ul>
@@ -207,6 +234,7 @@ var CONFIG = __CONFIG__;
   var C = CONFIG, T = TwoWay, el = T.el, $ = function (id) { return document.getElementById(id); };
   var KEY = 'laneloop-session-tab';
   var states = {}, sessions = {}, asks = {}, reviews = {}, answers = {}, approvals = {}, replies = {}, events = {};
+  var plans = {}, decisions = {}, signoffs = {}, saving = {}, drawn = {};   // the plan: plan/<run>, decisions/<run>~d<n>, signoff/<run>~<scope>
   var db = null, sel = '', picked = false, all = false, unwatchEvents = null, loaded = {}, reveal = false;
   var drafts = {}, shown = '';   // what the owner has picked and typed on each card, kept until it is sent
   $('title').textContent = C.title;
@@ -243,7 +271,206 @@ var CONFIG = __CONFIG__;
     var s = states[tab] || {};
     var n = openAsks(tab).length;
     if (!n && s.status === 'needs_owner' && !s.holding) n = 1;   // a stop whose question is its summary
+    var P = plans[s.run];
+    if (P && branchOf(P, tab)) n += roundNeeds(P, tab);   // its round, or its own sign-off
     return n;
+  }
+
+  // ------------------------------------------------------------------ the plan: rounds and sign-offs
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function did(d) { return 'd' + d.n; }
+  function branchOf(P, slug) { return (P.branches || []).filter(function (b) { return b.slug === slug; })[0] || null; }
+  function decisionsOf(P, scope) { return (P.decisions || []).filter(function (d) { return (d.branch || '') === scope; }); }
+  function optText(d, k) { var o = (d.options || []).filter(function (o) { return o.key === k; })[0]; return o ? o.text : k; }
+  /* A recorded decision: "a" or "a (who, when)" is that option; anything else is the owner's own words. */
+  function decidedText(d) {
+    var v = String(d.decided || ''), m = /^([a-z])(?=$|[\s,(])/.exec(v);
+    return m && (d.options || []).some(function (o) { return o.key === m[1]; }) ? optText(d, m[1]) + v.slice(1) : v;
+  }
+  function pageAnswer(P, d) { var a = decisions[P.run + '~' + did(d)]; return a && (a.choice || (a.note && a.note.trim())) ? a : null; }
+  function openRound(P, scope) {
+    var open = decisionsOf(P, scope).filter(function (d) { return !d.decided; });
+    if (!open.length) return null;
+    var n = open.map(function (d) { return d.round || 1; }).sort(function (a, b) { return a - b; })[0];
+    return {n: n, items: open.filter(function (d) { return (d.round || 1) === n; })};
+  }
+  /* A scope's sign-off: the session's or a chain's, as recorded in the plan by sign_plan.py or as just given on this
+     page. It is current while it covers every decision in its scope. */
+  function signoffOf(P, scope) {
+    var rec = scope ? (P.signoffs || {})[scope] : P.signed_off, page = signoffs[P.run + '~' + (scope || 'plan')];
+    var s = rec && rec.at ? rec : page && page.at ? page : null;
+    if (!s) return null;
+    var covers = s.decisions;
+    return {at: s.at, by: s.by || '', decisions: covers || [], branches: s.branches || [],
+            current: !covers || decisionsOf(P, scope).every(function (d) { return covers.indexOf(did(d)) >= 0; })};
+  }
+  /* As live_sync.py and make_briefs.py: the session's sign-off is due until it is given (questions or none), covering
+     every cross-cutting decision; a chain with no questions of its own is covered by the session's sign-off, unless a
+     later grill added it; any other chain's, until its own covers each of its decisions. */
+  function signoffDue(P, scope) {
+    var s = signoffOf(P, scope), ss = signoffOf(P, '');
+    if (!scope) return !s || !s.current;
+    if (!decisionsOf(P, scope).length) return !!ss && ss.branches.length > 0 && ss.branches.indexOf(scope) < 0 && !s;
+    return !s || !s.current;
+  }
+  function roundNeeds(P, scope) {   // 1 when its round has a question unanswered on the page, or its sign-off is due
+    var r = openRound(P, scope);
+    if (r) return r.items.some(function (d) { return !pageAnswer(P, d); }) ? 1 : 0;
+    return signoffDue(P, scope) ? 1 : 0;
+  }
+  function planNeeds() { return Object.keys(plans).filter(function (k) { return roundNeeds(plans[k], ''); }).length; }
+  function write(col, id, rec) {
+    if (!db) return Promise.reject('nodb');
+    return db.doc(col + '/' + id).set(rec).then(function () { return 'saved'; });
+  }
+  function failed(e) { return e === 'nodb' ? 'Not saved: open the published page to answer.' : 'Couldn’t save. Try again.'; }
+
+  function decisionCard(P, d) {
+    var id = P.run + '~' + did(d), card = el('div', 'dec' + (pageAnswer(P, d) ? ' answered' : '')), a = decisions[id] || {};
+    var h = el('div', 'dh'); h.appendChild(el('span', 'id', 'Q' + d.n)); h.appendChild(el('h3', null, d.title)); card.appendChild(h);
+    if (d.context) card.appendChild(el('p', 'q', d.context));
+    var st = el('span', 'saved', a.at ? 'Saved ' + T.fmt(a.at) : ''); st.setAttribute('role', 'status');
+    var opts = el('div', 'opts'), name = 'dec-' + id.replace(/[^A-Za-z0-9_-]/g, '_');
+    (d.options || []).forEach(function (o) {
+      var lab = el('label', 'opt'), r = el('input'); r.type = 'radio'; r.name = name; r.value = o.key; r.checked = a.choice === o.key;
+      var sp = el('span'); sp.appendChild(el('b', null, o.key.toUpperCase() + '. ' + o.text));
+      if (o.key === d.recommend) sp.appendChild(el('span', 'rec', 'Recommended'));
+      lab.appendChild(r); lab.appendChild(sp); opts.appendChild(lab);
+      r.addEventListener('change', function () { saveDecision(P, d, {choice: r.value}, st); });
+    });
+    card.appendChild(opts);
+    var ta = el('textarea'); ta.rows = 2; ta.maxLength = 2000; ta.placeholder = 'Note (optional)'; ta.id = name + '-note';
+    ta.setAttribute('aria-label', 'Note on Q' + d.n);
+    ta.value = drafts[ta.id] !== undefined ? drafts[ta.id] : (a.note || '');
+    var timer = null;
+    ta.addEventListener('input', function () {
+      drafts[ta.id] = ta.value; clearTimeout(timer);
+      timer = setTimeout(function () { saveDecision(P, d, {note: ta.value}, st); }, 800);
+    });
+    card.appendChild(ta); card.appendChild(st);
+    T.attachAsk(card, 'Q' + d.n + ' ' + d.title, card);
+    return card;
+  }
+  /* The answer is kept before its write, so a note typed while the choice saves builds on the new choice; each answer's
+     writes go one after another, and a failed one rolls back to what was there. */
+  function saveDecision(P, d, part, st) {
+    var id = P.run + '~' + did(d), prev = decisions[id], a = prev || {};
+    var rec = {run: P.run, decision: did(d), choice: part.choice !== undefined ? part.choice : (a.choice || ''),
+               note: part.note !== undefined ? part.note : (a.note || ''), at: new Date().toISOString(), by: T.me()};
+    decisions[id] = rec;
+    st.textContent = 'Saving…';
+    var p = (saving[id] || Promise.resolve()).then(function () { return write('decisions', id, rec); });
+    saving[id] = p.then(null, function () {});
+    p.then(function () {
+      if (part.note !== undefined) delete drafts['dec-' + id.replace(/[^A-Za-z0-9_-]/g, '_') + '-note'];
+      st.textContent = 'Saved ' + T.fmt(rec.at);
+    }, function (e) {
+      if (decisions[id] === rec) { if (prev) decisions[id] = prev; else delete decisions[id]; }
+      st.textContent = failed(e);
+    });
+  }
+  function roundBlock(P, scope, r) {
+    var wrap = el('div', 'round');
+    wrap.appendChild(el('h3', null, 'Round ' + r.n + ': ' + plural(r.items.length, 'Question', 'Questions')));
+    r.items.forEach(function (d) { wrap.appendChild(decisionCard(P, d)); });
+    var k = r.items.filter(function (d) { return pageAnswer(P, d); }).length;
+    var row = el('div', 'row'), go = el('button', 'btn sm', 'Send This Round To Claude'); go.type = 'button';
+    var st = el('span', 'state', k + ' of ' + r.items.length + ' answered.'); st.setAttribute('role', 'status');
+    go.disabled = k < r.items.length || !db;
+    go.addEventListener('click', function () {
+      var text = 'Round ' + r.n + ' answered (' + (scope ? P.run + ' · ' + scope : P.run + ', across the session') + '): ' + r.items.map(function (d) {
+        var a = decisions[P.run + '~' + did(d)] || {};
+        return 'Q' + d.n + ' ' + (a.choice ? a.choice.toUpperCase() + ' (' + optText(d, a.choice) + ')' : 'note only') + (a.note ? ', note: ' + a.note.trim().slice(0, 300) : '');
+      }).join('; ');
+      go.disabled = true;   // until the send has gone or failed: a second click sends it twice
+      T.send(wrap, C.title, text, st).then(function () { go.disabled = false; });
+    });
+    row.appendChild(go); row.appendChild(st); wrap.appendChild(row);
+    return wrap;
+  }
+  function decidedFold(P, scope) {
+    var done = decisionsOf(P, scope).filter(function (d) { return d.decided; }), s = signoffOf(P, scope);
+    if (!done.length && !(s && s.current)) return null;
+    var det = el('details', 'fold'), sum = el('summary');
+    if (s && s.current) {
+      sum.appendChild(document.createTextNode((scope ? 'Its plan signed off ' : 'Signed off ') + T.fmt(s.at) + (s.by ? ' by ' + s.by : '')));
+      sum.appendChild(el('span', 'muted', ' · ' + plural(done.length, 'decision', 'decisions')));
+    } else {
+      sum.appendChild(document.createTextNode('Decided so far'));
+      sum.appendChild(el('span', 'muted', ' · ' + plural(done.length, 'decision', 'decisions')));
+    }
+    det.appendChild(sum);
+    var ol = el('ol');
+    done.forEach(function (d) { ol.appendChild(el('li', null, 'Q' + d.n + ' · ' + d.title + ': ' + decidedText(d))); });
+    if (done.length) det.appendChild(ol);
+    if (scope && !done.length) det.appendChild(el('p', 'hint', 'No questions of its own.'));
+    return det;
+  }
+  function signoffBar(P, scope) {
+    if (!signoffDue(P, scope)) return null;
+    var r = openRound(P, scope), s = signoffOf(P, scope), ds = decisionsOf(P, scope), B = scope ? branchOf(P, scope) : null;
+    var open = ds.filter(function (d) { return !d.decided; }).length, text, ok = false;
+    if (!ds.length) { ok = true; text = scope ? 'No questions of its own. Sign off to start it.' : 'No questions across the session. Sign off the plan to start its chains.'; }
+    else if (open) text = plural(open, 'question is', 'questions are') + ' still open. Sign-off opens once every question is answered and recorded.';
+    else if (B && !(B.tasks || []).length) text = 'Every question is answered; the chain is being broken into tasks.';
+    else { ok = true; text = scope ? 'Every question is answered. Sign off: the chain starts once the session plan is signed off too.'
+                                   : 'Every question across the session is answered. Sign off to start the chains whose own plan is signed off.'; }
+    if (s && !s.current) text = 'Signed off ' + T.fmt(s.at) + ' for ' + (s.decisions.map(function (x) { return 'Q' + x.slice(1); }).join(', ') || 'no questions') +
+      '. ' + (r ? 'Round ' + r.n + ' is open: sign off again once it is answered. Chains already started carry on.' : text);
+    var bar = el('div', 'signoff'), p = el('p', null, text), btn = el('button', 'btn sm', scope ? 'Sign Off This Chain' : 'Sign Off The Session');
+    btn.type = 'button'; btn.disabled = !ok || !db;
+    btn.addEventListener('click', function () {
+      var rec = {run: P.run, scope: scope, at: new Date().toISOString(), by: T.me(), decisions: ds.map(did)};
+      if (!scope) rec.branches = (P.branches || []).map(function (b) { return b.slug; });
+      btn.disabled = true;
+      write('signoff', P.run + '~' + (scope || 'plan'), rec).then(function () {
+        signoffs[P.run + '~' + (scope || 'plan')] = rec;
+        T.notify(bar, 'Signed off ' + (scope ? 'the plan of ' + scope : 'the session plan of ' + P.run) + ': ' + plural(ds.length, 'decision', 'decisions') + '.', null);
+        everything();
+      }, function (e) { btn.disabled = false; p.textContent = failed(e); });
+    });
+    bar.appendChild(p); bar.appendChild(btn);
+    return bar;
+  }
+  /* Redrawn only when what it shows changed, keeping the focus and what is being typed. */
+  function redraw(part, sig, fn) {
+    if (drawn[part] === sig) return;
+    drawn[part] = sig;
+    var a = document.activeElement, id = a && a.id, s = a && a.selectionStart, e = a && a.selectionEnd;
+    fn();
+    var b = id && document.getElementById(id);
+    if (b && b !== document.activeElement) { b.focus(); try { if (s != null) b.setSelectionRange(s, e); } catch (x) {} }
+  }
+  function planPart() {   // each run's questions across the session, under the dashboard (#plan)
+    var runs = Object.keys(plans).sort();
+    redraw('plan', JSON.stringify([plans, decisions, signoffs, !!db]), function () {
+      var box = $('plan'); box.textContent = '';
+      runs.forEach(function (run) {
+        var P = plans[run], r = openRound(P, ''), f = decidedFold(P, ''), bar = signoffBar(P, '');
+        var h = el('div', 'top'); h.appendChild(el('h2', null, 'Across The Session' + (runs.length > 1 ? ' · ' + run : '')));
+        if (P.title) h.appendChild(el('span', 'hint', P.title));
+        box.appendChild(h);
+        if (f) box.appendChild(f);
+        if (r) box.appendChild(roundBlock(P, '', r));
+        if (bar) box.appendChild(bar);
+        if (!f && !r && !bar) box.appendChild(el('p', 'quiet', 'No questions across the session.'));
+      });
+      box.hidden = !runs.length;
+    });
+  }
+  function roundsPart() {   // the selected chain's own rounds and sign-off
+    var s = S() || {}, P = plans[s.run], B = P && branchOf(P, sel);
+    redraw('rounds', JSON.stringify([sel, B && [P.decisions, P.signed_off, P.signoffs, B], decisions, signoffs, !!db]), function () {
+      var box = $('rounds'); box.textContent = '';
+      if (B && (decisionsOf(P, sel).length || signoffDue(P, sel))) {
+        box.appendChild(el('h2', null, 'Its Plan, Round By Round'));
+        var f = decidedFold(P, sel), r = openRound(P, sel), bar = signoffBar(P, sel);
+        if (f) box.appendChild(f);
+        if (r) box.appendChild(roundBlock(P, sel, r));
+        if (bar) box.appendChild(bar);
+      }
+      box.hidden = !box.childNodes.length;
+    });
   }
   function ready(tab) {   // a pull request ready for the owner's review, or review comments to decide
     var s = states[tab] || {};
@@ -289,6 +516,7 @@ var CONFIG = __CONFIG__;
       c.sessions += s.sessions || 0; c.cost += Number(s.cost) || 0;
       if (s.at && s.at > last) last = s.at;
     });
+    c.need += planNeeds();
     var st = $('stats'); st.textContent = '';
     var extra = [c.queued ? c.queued + ' queued' : '', c.stopped ? c.stopped + ' stopped' : ''].filter(Boolean).join(' · ');
     st.appendChild(stat(c.run, 'running', extra));
@@ -306,6 +534,22 @@ var CONFIG = __CONFIG__;
       }
       if (safe(r.plan) && !seen[r.plan]) { seen[r.plan] = 1; var p = el('a', null, 'The plan page'); p.href = r.plan; p.target = '_blank'; p.rel = 'noopener'; ln.appendChild(p); }
     });
+    var pl = $('prs'); pl.textContent = '';
+    runs.forEach(function (r) {
+      (r.prs || []).slice().sort(function (a, b) { return b.number - a.number; }).forEach(function (p) {
+        var li = el('li'), t = p.tab && states[p.tab] ? p.tab : '';   // a tab of this session, or none
+        var num = el(safe(p.url) ? 'a' : 'span', 'num', '#' + p.number);
+        if (safe(p.url)) { num.href = p.url; num.target = '_blank'; num.rel = 'noopener'; }
+        li.appendChild(num);
+        var ttl = el(t ? 'a' : 'span', 'pt', p.title);
+        if (t) { ttl.href = '#' + t; ttl.title = 'Open its tab'; ttl.addEventListener('click', function (e) { e.preventDefault(); picked = true; remember(t); choose(t, true); }); }
+        li.appendChild(ttl);
+        var ci = {green: ['ok', 'CI green'], failing: ['warn', 'CI failing'], pending: ['info', 'CI running'], merged: ['ok', 'Merged'], closed: ['draft', 'Closed']}[p.ci] || ['draft', p.ci || 'CI'];
+        li.appendChild(el('span', 'badge t-' + ci[0], ci[1]));
+        pl.appendChild(li);
+      });
+    });
+    pl.hidden = !pl.childNodes.length;
     var owners = runs.map(function (r) { return r.owner; }).filter(Boolean);
     $('dcrumbs').textContent = 'LaneLoop session' + (owners.length ? ' · ' + owners[0] : '');
   }
@@ -327,6 +571,7 @@ var CONFIG = __CONFIG__;
     var h = decodeURIComponent((location.hash || '').slice(1)), r = recalled();
     var want = states[h] ? h : states[r] ? r : (ids.filter(needs)[0] || ids.filter(ready)[0] || ids[0]);
     choose(want);
+    if (h === 'plan' && $('plan').scrollIntoView) $('plan').scrollIntoView({block: 'start'});
   }
   function tabs() {   // rebuilt on every change: the focus stays on the selected tab if it was in the strip
     var bar = $('tabs'), ids = order(), hadFocus = bar.contains(document.activeElement), sl = bar.scrollLeft; bar.textContent = '';
@@ -416,7 +661,7 @@ var CONFIG = __CONFIG__;
       if (!pick && !note) { ta.focus(); return; }
       if (!db) { st.textContent = 'Not saved: open the published page to answer.'; return; }
       var opt = pick ? q.options.filter(function (o) { return o.key === pick.value; })[0] : null;
-      var rec = {tab: tab, choice: pick ? pick.value : '', note: note, at: new Date().toISOString(), by: T.me()};
+      var rec = {tab: tab, id: q.id, choice: pick ? pick.value : '', note: note, at: new Date().toISOString(), by: T.me()};
       go.disabled = true; st.textContent = 'Saving…';
       db.doc('answers/' + key).set(rec).then(function () {
         st.textContent = 'Saved. The task reads it at its next step.';
@@ -480,6 +725,7 @@ var CONFIG = __CONFIG__;
 
   function progress() {
     var s = S(); if (!s) return;
+    var sc = $('scope'); sc.textContent = s.scope || ''; sc.hidden = !s.scope;
     var ol = $('steps'); ol.textContent = ''; ol.style.setProperty('--n', Math.max(1, (s.steps || []).length));
     (s.steps || []).forEach(function (x) {
       var li = el('li', x.state); li.appendChild(el('span', 'bar')); li.appendChild(el('span', null, x.name));
@@ -497,7 +743,7 @@ var CONFIG = __CONFIG__;
       if (t.test) body.appendChild(el('span', 'test', t.test));
       li.appendChild(body); ul.appendChild(li);
     });
-    $('progress').hidden = !(s.steps || []).length && !s.counts && !(s.tasks || []).length;
+    $('progress').hidden = !(s.steps || []).length && !s.counts && !(s.tasks || []).length && !s.scope;
   }
 
   function feed() {
@@ -529,12 +775,12 @@ var CONFIG = __CONFIG__;
 
   function panel() {
     if (!S()) return;
-    header(); attention(); progress(); feed(); answered(); T.questions(inTab(replies, sel), $('qa'));
+    header(); attention(); roundsPart(); progress(); feed(); answered(); T.questions(inTab(replies, sel), $('qa'));
     $('ask-label').textContent = 'Ask about ' + (S().kind === 'verify' ? 'the verify loop' : 'this chain') +
       '. Claude answers here, from its notes, commits and logs.';
   }
   function everything() {
-    dashboard();
+    dashboard(); planPart();
     if (!picked && !sel) firstPick();
     tabs();
     if (sel) panel();
@@ -578,6 +824,12 @@ var CONFIG = __CONFIG__;
       T.watch(d, 'answers', function (m) { answers = m; everything(); });
       T.watch(d, 'approvals', function (m) { approvals = m; everything(); });
       T.watch(d, 'replies', function (m) { replies = m; if (sel) { answered(); T.questions(inTab(replies, sel), $('qa')); } });
+      T.watch(d, 'plan', function (m) { plans = {}; Object.keys(m).forEach(function (k) { if (m[k].run) plans[m[k].run] = m[k]; }); everything(); });
+      T.watch(d, 'decisions', function (m) {   // a save still on its way stays as typed until its own write comes back
+        Object.keys(saving).forEach(function (k) { if (decisions[k] && (!m[k] || m[k].at < decisions[k].at)) m[k] = decisions[k]; });
+        decisions = m; everything();
+      });
+      T.watch(d, 'signoff', function (m) { signoffs = m; everything(); });
     }
   });
 })();
