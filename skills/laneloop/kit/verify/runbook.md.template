@@ -12,7 +12,7 @@ FILL IN: one paragraph on what is being verified and where the test plan came fr
 
 ## Standing overrides for this run ({{OWNER}} set these up)
 
-- This is not a development session: skip any session-start ritual, docs-first reading, persona announcements,
+- This is not a development session: skip any session-start ritual, code-first orientation, persona announcements,
   branching, TDD and PR steps. Do not modify any code or repo file.
 - Never touch the issue tracker, GitHub or anything outward-facing. Failures are drafted with `ledger.py defect`; {{OWNER}} decides
   what gets filed.

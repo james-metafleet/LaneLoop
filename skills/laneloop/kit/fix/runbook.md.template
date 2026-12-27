@@ -55,8 +55,9 @@ Run task.py and gate.py with these exact paths (they are allow-listed): `{{PYTHO
 
 ## The phases (record each with `{{PYTHON}} {{RUN}}/task.py phase <name> "<what>"`)
 
-1. **red**: read the brief, the repository's testing guidance and its docs for the area. Write failing tests that
-   reproduce each defect in the brief. Run only those, with the project's test runner and its filter for one test or
+1. **red**: read the brief, the code the brief names and its tests, then the repository's testing guidance and its docs
+   for the area (the code is the truth; the docs are its map and can lag). Write failing tests that reproduce each defect
+   in the brief. Run only those, with the project's test runner and its filter for one test or
    file (the gate's commands in `{{RUN}}/project.json` show how the project runs its tests), and confirm they fail for
    the right reason. Commit them: `test(<area>): <defect> (red)`.
 2. **green**: fix the code; the filtered tests pass; build what you touched (the gate builds and tests everything).
@@ -101,6 +102,10 @@ Run task.py and gate.py with these exact paths (they are allow-listed): `{{PYTHO
    on a later push reviewed nothing new: note it. Then read every comment with `{{PYTHON}} {{RUN}}/pr_read.py <N> comments`,
    `{{PYTHON}} {{RUN}}/pr_read.py <N> reviews` and `{{PYTHON}} {{RUN}}/pr_read.py <N> issue` (read-only; `gh api` is not allowed).
    For each comment needing action: `task.py review "<who> #<comment id>: <what>, <file:line>" "<proposed resolution>"`.
+   Base the proposal on the project's own context, read in the code: is the reviewer's premise true here, which
+   signed-off decision or design it touches, which callers and users it reaches, and any past PR or incident that bears
+   on it. Say so in the proposal. The main session adds industry practice and how other apps handle it before {{OWNER}}
+   sees it.
    Always include the comment's numeric id: the main session matches your proposals to threads by it. Don't change the
    branch for them. If the gate skipped a step, the CI check that runs it instead must have passed before you finish
    (still pending: keep polling; failed: fix it as a gate failure). Finish with

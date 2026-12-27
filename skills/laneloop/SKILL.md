@@ -233,8 +233,11 @@ into it: a run keeps the copy it was made with, and picks up a newer kit only wh
   The chain builds exactly the signed-off page.
 
 ### 5. Review Comments, On Each Chain's Tab
-- As a chain ends `awaiting_owner`: write your recommendation per item, in plain words, to `live/<slug>.recs.json`
-  (Apply / Reply only / Owner's call), sync, and post its "Ready" line. The owner approves on the chain's tab.
+- As a chain ends `awaiting_owner`: research each item in depth first: the project's own context (the chain's proposal
+  plus your own read of the code, its signed-off decisions and its users), industry best practice and how comparable
+  apps handle it, with sources. Then write your recommendation per item, in plain words, to `live/<slug>.recs.json`
+  (Apply / Reply only / Owner's call, with those three reasons in its proposal), sync, and post its "Ready" line. The
+  owner approves on the chain's tab.
 - Read the approvals (`ArtifactData` list `approvals`: ids `<slug>~r<n>`), `approve.py` writes APPROVED notes and a queue; run it. PRs whose
   items are all reply-only get answered at once.
 - As each chain ends: `answer.py <PR> <slug> --map`, write the replies, `answer.py ... replies/<PR>.json`, answer the
