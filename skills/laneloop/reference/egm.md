@@ -45,8 +45,8 @@ Chains never run EGM: they can't spawn subagents, and their brief carries what t
   you confirmed (orchestrator reference, "Planning", steps 1 to 3: verify before escalating, investigate by area,
   classify). It writes `concepts_brief.md`.
 - `/egm:egm-draft` turns the brief into `docs/designs/<feature>.md`. EGM asks one question at a time in the chat and
-  waits for the owner's go-ahead after each section: during design, that is the owner's gate (the plan page takes over at
-  the sign-off of the fan-out). EGM writes no production code while it designs, and neither do you.
+  waits for the owner's go-ahead after each section: during design, that is the owner's gate (the session page takes over at
+  the sign-off of the fan-out, with the plan page for reviewing it). EGM writes no production code while it designs, and neither do you.
 - What the hand-off reads, so make sure the draft has it: a `**Status:**` line; **Goals** and **Non-Goals**; **Open
   Questions** (empty by the end); **Critical User Journeys** as `### CUJ <n>: <title>` with Given / When / Then; and the
   **Detailed Implementation Plan**: `#### <n>. \`<path>\` (Create|Modify|Delete)` per file, with **Type / Scope** and
@@ -64,7 +64,7 @@ python egm_plan.py import <repo>/docs/designs/<feature>.md plan.json
 ```
 
 It refuses a design that isn't Approved, lists no target files, or still has open questions. `--as-decisions` puts the
-open questions on the plan page as round 1 instead; use it only for questions whose answer doesn't change the design
+open questions on the session page as round 1 instead; use it only for questions whose answer doesn't change the design
 (anything else goes back to `/egm:egm-draft`). It writes `design` (path, sha256, status, link), `goals`, `non_goals`,
 `cujs`, `files` and `verify` into `plan.json`. Re-importing a changed design keeps the branches and decisions and clears a
 sign-off, so the owner signs the changed plan again.
@@ -156,6 +156,6 @@ Then re-verify as usual.
 
 ## Without EGM
 
-`init_run.py fix <run> PLANNER=grill` plans by grilling rounds on the plan page, as before EGM: for a run that is all
+`init_run.py fix <run> PLANNER=grill` plans by grilling rounds on the session page, as before EGM: for a run that is all
 defects with no design to settle, or a machine without the EGM plugin (`doctor.py` says so, and that it's the owner's
 call). Planning still always happens, and is signed off.

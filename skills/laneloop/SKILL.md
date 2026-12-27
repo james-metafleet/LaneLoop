@@ -102,17 +102,20 @@ Write the answers into the runbook as the run's hard rules (step 0). If the owne
    into the runbook and named in every PR body or results report.
 10. **Planning always happens, and is signed off.** Every fix run plans first, including one that starts from a list of
     tickets: with EGM by default (`PLANNER=egm`: an approved, Goldfish-reviewed design on the base, imported by
-    `egm_plan.py`, whose split passes `egm_plan.py check` and the fan-out Goldfish), or by grilling rounds on the plan
+    `egm_plan.py`, whose split passes `egm_plan.py check` and the fan-out Goldfish), or by grilling rounds on the session
     page (`PLANNER=grill`: the `grilling` skill, with
     the `domain-modeling` skill writing each decision into the feature's decisions log and each
-    settled term into `docs/glossary.md`); then every branch broken into tasks, each with the test that proves it.
-    `make_briefs.py` writes no brief until `sign_plan.py` records the owner's sign-off, and the runner starts no branch
+    settled term into `docs/glossary.md`); then every branch broken into tasks, each with the test that proves it. A
+    question about one branch is grilled on that chain's tab and signed off with it; the rest cut across the session.
+    `make_briefs.py` writes no brief until `sign_plan.py` records the owner's sign-off (and, for a chain with questions
+    of its own, `sign_plan.py <slug>` its own: the other chains don't wait for it), and the runner starts no branch
     without it.
 11. **One live page per orchestrator session, a tab per parallel task; the chat only links to it.** Each chain, and the
     verify loop, gets a tab on the session's page (`live_page.py`) where the owner sees its progress, answers its
-    questions, decides its review comments and asks it things; above the tabs, a dashboard shows the PR label every
-    pull request of the run carries (loop.conf `PR_LABEL`, linked to the list of them), what is running, what needs the
-    owner, PRs open and merged, and the cost. A new message in the chat pushes an ask out of sight; the tab keeps it on
+    questions and its own plan rounds, signs its plan off, decides its review comments and asks it things; above the
+    tabs, a dashboard shows the PR label every pull request of the run carries (loop.conf `PR_LABEL`, linked to the list
+    of them) and a row per pull request with its CI, what is running, what needs the owner, the cost, and under it the
+    plan's questions that cut across the session, with its sign-off. A new message in the chat pushes an ask out of sight; the tab keeps it on
     top until it is answered. So the main window never relays that conversation: for each thing a tab needs, it posts
     one line with the link (`live_sync.py --attention`), and again in every status update until it is answered. The
     page is built in the run folder as `*.live.html`, which the repo ignores: it is never committed (signed-off mockups
@@ -197,17 +200,22 @@ into it: a run keeps the copy it was made with, and picks up a newer kit only wh
   `fanout_readiness.md`); fix `plan.json` and re-render until it converges. Then the plan page and sign-off below;
   `sign_plan.py` runs the check again.
 - **Without EGM** (`PLANNER=grill`, [reference/orchestrator.md](reference/orchestrator.md), "Planning (Every Fix Run)"):
-  grill the owner in rounds (the `grilling` skill) on the plan page: each round is every question
+  grill the owner in rounds (the `grilling` skill) on the session page: each round is every question
   that can be answered now, numbered, each with a recommendation. Facts come from the agents, never from the owner.
-  `plan_page.py plan.json plan.html "<Title>"`, publish, and post one line in the chat: "Round N is ready → <link>". Read
-  the answers from the page (`ArtifactData` list `answers`), record each as the decision's `decided`, and work out the
-  next round; the `domain-modeling` skill writes each decision and term down as it lands.
+  Write the round into `plan.json` (a question about one branch names it, `"branch": "<slug>"`: its tab opens with that
+  round), `live_sync.py --all`, write the batch, and post the lines `--attention` prints ("Needs you · <run>: Round N is
+  ready → <link>#plan", or `#<slug>` for a chain's). Read the answers (`ArtifactData` lists `decisions` and `signoff`),
+  sort them with `live_sync.py --relay`, record each as the decision's `decided`, and work out the next round; the
+  `domain-modeling` skill writes each decision and term down as it lands.
 - When no question is left, draw up `plan.json`: defects (why with file:line, fix, size, gate), the decisions by round,
   branches by wave (wave 1 has no gate, wave 2 needs a mockup, wave 3 a schema page), with `"on"` on each branch that builds on
   another (non-negotiable 13), each with a `title`, its `tasks`, each task with the test that proves it, and `est_lines`: its PR's size, under the cap (`pr_size.py plan plan.json`
   lists them; [reference/orchestrator.md](reference/orchestrator.md), "Sizing Branches").
-- Either way: `plan_page.py`, publish (an EGM plan's page links the design and shows each branch's files and journeys);
-  the owner signs off on the page; `sign_plan.py plan.json "<when>" "<who>"`.
+- Either way: the owner signs off on the session page (the session's plan under the dashboard, a chain with questions
+  of its own on its tab); `sign_plan.py plan.json "<when>" "<who>"`, and `sign_plan.py ... <slug>` for each chain's own.
+  `plan_page.py` still renders the whole plan for review (an EGM plan's page links the design and shows each branch's
+  files and journeys; `live_page.py --plan-url` links it from the dashboard), and a run that grills there signs off
+  there.
 
 ### 3. Build the ungated wave ([reference/fix-loop.md](reference/fix-loop.md))
 - `python make_briefs.py plan.json --wave 1`.
@@ -260,13 +268,14 @@ into it: a run keeps the copy it was made with, and picks up a newer kit only wh
 
 - Lead with what needs them: a pause, a decision, a sign-off, a PR to merge. Then what's ready. Then what's running.
 - A chain's questions, review items and progress live on its tab of the session page. The chat carries only the lines `live_sync.py
-  --attention` prints ("Needs you · <slug>: <one line> → <link>", "Ready · <slug>: ... → <link>") and the plan's
-  "Round N is ready → <link>", each repeated in every status update until it is answered. Never paste a chain's question
+  --attention` prints ("Needs you · <slug>: <one line> → <link>#<slug>", "Ready · <slug>: ... → <link>#<slug>", and
+  the plan's "Needs you · <run>: Round N is ready → <link>#plan"), each repeated in every status update until it is
+  answered. Never paste a chain's question
   into the chat.
 - Name evidence tiers: merged, PR only, local only.
 - Never claim what you didn't check, and say so when you got something wrong.
 - Once the run is set up, questions go on a page the owner answers on, never into a pop-up; one that isn't any chain's
-  goes on the plan page as a new round.
+  goes on the session page as a new round across the session.
 
 ## Run folders
 

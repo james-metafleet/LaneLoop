@@ -67,16 +67,23 @@ with `consult.py plan`, and carry its findings into the next draft. A run that s
 3. **Classify each defect:** BUG (fix it), DECISION (the owner chooses the behaviour), GUIDE (the test plan is wrong). Give
    each a gate: none, decision, mockup (any pixel a user sees changes), schema (any stored field, collection or index
    changes; fields never stored need no page).
-4. **Grill, in rounds, on the plan page** (the `grilling` skill). The decisions form a tree; a
+4. **Grill, in rounds, on the session page** (the `grilling` skill). The decisions form a tree; a
    round is its frontier: every question whose prerequisites are settled, each a `decisions` entry with `round`, a short
    `title` (Every Word Capitalized), `context` (what happened, with real ids from the run, and where in the process it
    bites), `options` and the `recommend`ed one. Group questions by situation: one situation is one question whose
    options are whole outcomes. A choice with one sensible answer is stated as the plan, not asked. Facts are yours to
-   find (dispatch a read-only agent); only decisions go to the owner.
-   - `plan_page.py plan.json plan.html "<Title>"`, publish to the same URL each round, and post one line in the chat:
-     "Round N is ready: <k> questions → <link>". The page's "Send This Round To Claude" wakes you.
-   - Read the answers: `ArtifactData` list, collection `answers` (doc ids `d<n>`). Record each as the decision's
-     `"decided"` (a note can amend the option; keep its words). Write a reply in `replies/d<n>` when an answer needs one.
+   find (dispatch a read-only agent); only decisions go to the owner. A question that concerns one branch only names
+   it, `"branch": "<slug>"`: it is grilled on that chain's tab (the tab opens with its first round) and signed off with
+   the chain, so a chain still being grilled holds no other. The rest cut across the session and show under the
+   dashboard.
+   - `live_sync.py --all`, write the batch, and post the lines `--attention` prints: "Needs you · <run>: Round N is
+     ready, <k> questions → <link>#plan" (or `#<slug>` for a chain's). The page's "Send This Round To Claude" wakes you.
+   - Read the answers: `ArtifactData` lists, collections `decisions` (doc ids `<run>~d<n>`) and `signoff`, then
+     `live_sync.py --relay <file>` with them: only this run's, sorted to their decision. Record each as the decision's
+     `"decided"` (a note can amend the option; keep its words). Write a reply in `replies/<tab>~<id>` when an answer
+     needs one.
+   - A run that grills on the plan page instead (`plan_page.py plan.json plan.html "<Title>"`, published to the same URL
+     each round) reads its `answers` (doc ids `d<n>`) there.
    - the `domain-modeling` skill as the answers land: each decision worth keeping goes into
      the feature's decisions log as a D-numbered entry; each term the owner settled goes into `docs/glossary.md`.
    - Recompute the frontier and publish the next round, until it is empty: nothing left silently assumed.
@@ -87,9 +94,13 @@ with `consult.py plan`, and carry its findings into the next draft. A run that s
    `tasks`: every outcome the branch delivers, each with the test that proves it (a design branch's tasks are what its
    page must show), and, for a build branch, `est_lines` under the PR cap ("Sizing Branches" below). A branch with no
    tasks is not planned yet.
-6. **Sign-off.** The page's Sign Off button (collection `signoff`, doc `plan`) or the owner's own words; never a bare
-   "done" with nothing answered. Then `sign_plan.py plan.json "<when>" "<who>"`: it refuses while a decision is open, a
-   branch has no tasks, or a build branch is unsized or over its cap, and `make_briefs.py` refuses until it has run.
+6. **Sign-off.** The session page's Sign Off buttons (collection `signoff`: `<run>~plan` for the session's, under the
+   dashboard; `<run>~<slug>` for a chain's own, on its tab; `--relay` says whether each covers every decision in its
+   scope) or the owner's own words; never a bare "done" with nothing answered. Then `sign_plan.py plan.json "<when>"
+   "<who>"` for the session's (the cross-cutting decisions and the split) and `sign_plan.py plan.json "<when>" "<who>"
+   <slug>` for each chain with questions of its own: each refuses while a decision in its scope is open, a branch in it
+   has no tasks, or a build branch is unsized or over its cap. `make_briefs.py` refuses until the session's has run, and
+   holds a chain with questions of its own (or one a later grill added) until its own has; the others go ahead.
 
 ## Sizing Branches
 
@@ -114,7 +125,9 @@ the cap is how the run keeps every PR reviewable.
 
 ## Decisions After The Plan
 
-- A question that comes up mid-run and isn't a chain's goes on the plan page as a new round, never into a pop-up.
+- A question that comes up mid-run and isn't a chain's goes on the session page as a new round across the session
+  (a chain not started yet: on its tab), never into a pop-up. A chain already started carries on; its sign-off is
+  asked again only if the new question is its own.
 - A follow-up that changes a branch's scope goes into that branch's brief or a note before it starts.
 - Reply on each comment thread with what you recorded, then resolve it. A thread that was already answered once needs
   `acknowledge_duplicate` for a reply that adds a new decision.
@@ -143,7 +156,8 @@ owner's, because the plan changes.
 
 The orchestrator session has ONE live page: a dashboard of the whole session (the PR label every pull request of the
 run carries, linked to the list of them; what is running, what needs the owner, what is ready for review, what is done;
-PRs open and merged; sessions and cost; the plan page) over a tab per task, one for each chain and one for the verify
+a row per pull request with its CI; sessions and cost; the plan page), the plan's questions that cut across the session
+with its sign-off, over a tab per task, one for each chain and one for the verify
 loop. Each tab is the owner's one place to see that task, answer it and ask it things. The main window carries none of
 that conversation. A message there scrolls away; the tab keeps an unanswered question on top, and the tab strip marks
 every tab that needs the owner.
@@ -160,16 +174,21 @@ every tab that needs the owner.
 2. **Sync whenever a watcher returns.** `live_sync.py --all` in each run folder of the session prints `{"url", "writes",
    "attention"}`; write `writes` with `ArtifactData` (action `batch`, that url, up to 50 per call, in order), then
    `live_sync.py --all --done`. Nothing reaches the page you don't write. Its collections are flat and every document
-   names its `tab`: `state/<tab>` (one per tab, replaced as the task moves), `session/<run>` (the run's label,
-   repository, base and plan page), and `events`, `asks`, `reviews` and `replies` keyed `<tab>~<id>`. A page holds at
+   names its `tab` or its `run`: `state/<tab>` (one per tab, replaced as the task moves), `session/<run>` (the run's
+   label, repository, base, plan page and its pull requests, which `gh` lists by the label with their CI; `--attention`
+   reads none), `plan/<run>` (its decisions, branches and sign-offs), and `events`, `asks`, `reviews` and `replies`
+   keyed `<tab>~<id>`. The owner writes `answers/<tab>~<id>`, `approvals/<tab>~r<n>`, `decisions/<run>~d<n>` and
+   `signoff/<run>~plan` or `<run>~<slug>`. A page holds at
    most 25,000 documents; the sync warns from 20,000.
 3. **Post the attention lines.** `live_sync.py --attention` prints one line per thing a tab needs the owner for
-   ("Needs you · <tab>: <one line> → <link>", "Ready · <tab>: ... → <link>"). Post exactly those, and post them again
+   ("Needs you · <tab>: <one line> → <link>#<tab>", "Ready · <tab>: ... → <link>#<tab>", and the plan's "Needs you ·
+   <run>: ... → <link>#plan"); each link opens its tab, or the session's questions. Post exactly those, and post them again
    in every status update until each is answered.
 4. **Relay what the owner does on a tab.** Only the owner can write the page's answers and approvals (the capabilities
    the script prints make every collection owner-only); anyone the page is shared with can read it and Ask Claude. A
    Send to Claude from the page wakes you (its text names the tab); otherwise read `answers` and `approvals` when you
-   sync. Their ids name the tab: `answers/<tab>~Q1`, `approvals/<tab>~r2`. An answer to a chain's question: `task.py
+   sync, and `live_sync.py --relay <file>` with them sorts them (an answer reaches only the tab its id names, and only
+   when the record names the same tab). Their ids name the tab: `answers/<tab>~Q1`, `approvals/<tab>~r2`. An answer to a chain's question: `task.py
    answer Q1 "<answer>"` in that chain's worktree, and if the chain stopped holding its PR, `task.py requeue "answered"`
    and queue it. An answer to a `needs` stop: `task.py note "OWNER ANSWER needs-<n> (<owner>): <answer>"`, requeue. A
    verify ask: requeue the test with the answer as a note. Then write `replies/<tab>~<id>` (with `tab`) saying what you

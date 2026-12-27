@@ -196,7 +196,7 @@ split, and orchestrates the chains that build it.
 | After merge | `/egm:egm-drift-report` → the owner updates the design doc or the code → re-verify |
 
 The full procedure is in [reference/egm.md](skills/laneloop/reference/egm.md). `PLANNER=grill` plans the original way,
-with grilling rounds on the plan page, and uses the `grilling` and `domain-modeling` companion skills where the
+with grilling rounds on the session page, and uses the `grilling` and `domain-modeling` companion skills where the
 repository or the user has them.
 
 ## Installation
